@@ -11,7 +11,6 @@ locals {
     DEEPSEEK_API_KEY  = var.deepseek_api_key
     POSTGRES_DB       = var.db_name
     POSTGRES_USER     = var.db_user
-    POSTGRES_PASSWORD = var.db_password
   }
 }
 

@@ -25,12 +25,12 @@ resource "aws_instance" "app" {
     secret_arn         = aws_secretsmanager_secret.app.arn
     app_repo_url       = var.app_repo_url
     app_repo_branch    = var.app_repo_branch
-    ebs_device         = "/dev/xvdf"
+    ebs_device         = "/dev/sdf"
     data_mount         = "/data"
     app_install_dir    = "/opt/vuln-bank"
   }))
 
-  user_data_replace_on_change = false
+  user_data_replace_on_change = true
 
   root_block_device {
     volume_size = 30

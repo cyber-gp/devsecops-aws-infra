@@ -63,12 +63,6 @@ variable "ebs_size_gb" {
   default = 30
 }
 
-variable "admin_cidr" {
-  description = "CIDR allowed for SSH to EC2 (use your public IP/32)"
-  type        = string
-  default     = "0.0.0.0/32"
-}
-
 variable "app_repo_url" {
   type    = string
   default = "https://github.com/cyber-gp/devsecops-vuln-bank.git"
@@ -81,19 +75,13 @@ variable "app_repo_branch" {
 
 variable "health_check_path" {
   type    = string
-  default = "/healthz"
+  default = "/health"
 }
 
 variable "github_repository" {
   description = "GitHub repo for OIDC deploy role trust (org/repo)"
   type        = string
   default     = "cyber-gp/devsecops-aws-infra"
-}
-
-variable "github_oidc_enabled" {
-  description = "Create GitHub Actions OIDC IAM role for SSM deploy"
-  type        = bool
-  default     = true
 }
 
 variable "db_name" {

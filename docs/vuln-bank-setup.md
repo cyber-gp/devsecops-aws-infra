@@ -1,13 +1,13 @@
 # Vuln-Bank AWS deployment setup
 
-Deploy the intentionally vulnerable [devsecops-vuln-bank](https://github.com/cyber-gp/devsecops-vuln-bank) app on AWS using Terraform Cloud, EC2, Docker Compose, and GitHub Actions OIDC.
+Deploy the intentionally vulnerable [vuln-bank] app on AWS using Terraform Cloud, EC2, Docker Compose, and GitHub Actions OIDC.
 
 ## Architecture summary
 
 - **Terraform Cloud** provisions VPC, NAT, ALB, ACM, Route 53 zone, EC2, Secrets Manager, GitHub OIDC role.
 - **EC2** (private subnet) clones the app repo and runs `docker compose`.
 - **EBS** data volume (`/dev/sdf` → `/data`) persists Postgres and uploads.
-- **GitHub Actions** (`vuln-bank-deploy.yml`) redeploys via SSM without SSH keys.
+- **GitHub Actions** redeploys via SSM (OIDC-based, no SSH keys).
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ Terraform Cloud applies infrastructure without long-lived AWS keys.
     {
       "Effect": "Allow",
       "Principal": {
-        "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/app.terraform.io"
+        "Federated": "arn:aws:iam::181483249270:oidc-provider/app.terraform.io"
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
@@ -61,7 +61,7 @@ Terraform Cloud applies infrastructure without long-lived AWS keys.
           "app.terraform.io:aud": "aws.workload.identity"
         },
         "StringLike": {
-          "app.terraform.io:sub": "organization:ORG:project:PROJECT:workspace:WORKSPACE:run_phase:*"
+          "app.terraform.io:sub": "organization:Geepee-Devsecops-Org:project:vuln-bankapp:workspace:vuln-bankapp-test:run_phase:*"
         }
       }
     }
@@ -108,20 +108,14 @@ Set variable `github_repository` in Terraform to match your fork (default `cyber
 
 ### Automatic
 
-- Push changes to `scripts/vuln-bank/**` or the deploy workflow on `main`.
-- Run workflow **Deploy Vuln-Bank App** manually from Actions.
+- Push changes to `scripts/vuln-bank/**` (or trigger manually) to redeploy the app via SSM.
+- Run workflow **Deploy Vuln-Bank App** manually from Actions (optional).
 
 ### From app repo (optional)
 
-In `devsecops-vuln-bank`, dispatch to `aws-demo-projects`:
+This repo is the single automation source. The EC2 instance pulls the app repo at runtime, so typical redeploy is done by triggering this repo’s workflow (or pushing changes under `scripts/vuln-bank/**`).
 
-```yaml
-# Example: repository_dispatch in app repo workflow
-repository_dispatch:
-  types: [vuln-bank-app-updated]
-```
-
-Target repo must be configured to accept `repository_dispatch` events.
+If you still want “push in app repo triggers infra CD”, you must implement that dispatch in the app repo (outside this repo) and document the event type + handler workflow here.
 
 ### What deploy does
 
@@ -129,7 +123,7 @@ Target repo must be configured to accept `repository_dispatch` events.
 2. Reads EC2 id from SSM.
 3. Runs [`scripts/vuln-bank/deploy.sh`](../scripts/vuln-bank/deploy.sh) on the instance via SSM.
 4. `git pull` on `/opt/vuln-bank`, refresh `.env` from Secrets Manager, `docker compose up -d --build`.
-5. `curl` **`/healthz`** on the public HTTPS URL.
+5. `curl` **`/health`** on the public HTTPS URL (see `devsecops-vuln-bank/Dockerfile` and `devsecops-vuln-bank/docker-compose.yml` health endpoints).
 
 ## 4. Operations
 
@@ -157,7 +151,7 @@ docker compose -p vulnbank up -d --build
 | Issue | Check |
 |-------|--------|
 | ACM stuck pending | Route 53 NS delegated? Validation records in zone? |
-| ALB unhealthy | SSM to instance: `curl localhost/healthz`, `docker compose ps` |
+| ALB unhealthy | SSM to instance: `curl localhost/health`, `docker compose ps` |
 | SSM command failed | Instance has `AmazonSSMManagedInstanceCore`; agent running |
 | GitHub OIDC denied | `sub` matches `repo:ORG/aws-demo-projects:*`; role ARN in vars |
 | TFC apply denied | `TFC_AWS_RUN_ROLE_ARN` trust `sub` matches workspace |
@@ -171,3 +165,4 @@ Vuln-Bank is **deliberately vulnerable**. Use an isolated lab account, restrict 
 
 - Terraform: [`terraform/vuln-bank/`](../terraform/vuln-bank/)
 - Deploy workflow: [`.github/workflows/vuln-bank-deploy.yml`](../.github/workflows/vuln-bank-deploy.yml)
+

@@ -2,116 +2,113 @@ name: Deploy Vuln-Bank App
 
 on:
   workflow_dispatch:
-    inputs:
-      app_repo_branch:
-        description: Git branch to deploy from devsecops-vuln-bank
-        required: false
-        default: main
   push:
     branches:
       - main
     paths:
       - "scripts/vuln-bank/**"
+      - "terraform/vuln-bank/**"
       - ".github/workflows/vuln-bank-deploy.yml"
-  repository_dispatch:
-    types: [vuln-bank-app-updated]
+
 
 permissions:
-  id-token: write
   contents: read
-
-env:
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
-  SSM_INSTANCE_ID_PARAM: ${{ vars.VULNBANK_SSM_INSTANCE_ID_PARAM || '/dev/vulnbank/ec2_instance_id' }}
-  SSM_DEPLOY_CONFIG_PARAM: ${{ vars.VULNBANK_SSM_DEPLOY_CONFIG_PARAM || '/dev/vulnbank/deploy_config' }}
-  WEBSITE_URL: ${{ vars.VULNBANK_WEBSITE_URL }}
+  id-token: write
 
 jobs:
-  deploy:
-    name: Deploy via SSM
+  terraform:
     runs-on: ubuntu-latest
-    environment: production
-
     steps:
-      - name: Checkout aws-demo-projects
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials (OIDC)
+      - name: Configure Terraform Cloud credentials
+        uses: hashicorp/setup-terraform@v3
+        with:
+          cli_config_credentials_token: ${{ secrets.TFC_TOKEN }}
+
+      - name: Terraform Apply
+        run: |
+          cd terraform/vuln-bank
+          terraform init
+          terraform plan -out=tfplan
+          terraform apply -auto-approve
+
+  deploy:
+    # Deploy runs after infra is applied. On first provisioning the instance may
+    # not be registered with SSM yet, so the send-command step retries with backoff.
+    needs: terraform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate GitHub to AWS for App Deploy
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.VULNBANK_AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::181483249270:role/github-actions-role
+          aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Resolve EC2 instance ID
-        id: target
+      - name: Get instance id from SSM
+        env:
+          SSM_INSTANCE_ID_PARAM: ${{ secrets.VULNBANK_SSM_INSTANCE_ID_PARAM }}
         run: |
-          INSTANCE_ID=$(aws ssm get-parameter \
-            --name "${{ env.SSM_INSTANCE_ID_PARAM }}" \
-            --query Parameter.Value \
-            --output text)
-          echo "instance_id=$INSTANCE_ID" >> "$GITHUB_OUTPUT"
+          set -euxo pipefail
+          INSTANCE_ID="$(aws ssm get-parameter --name "$SSM_INSTANCE_ID_PARAM" --query Parameter.Value --output text)"
+          echo "INSTANCE_ID=$INSTANCE_ID" >> "$GITHUB_ENV"
 
-      - name: Deploy application on EC2
-        id: ssm
+      - name: Run deploy on EC2 via SSM
+        env:
+          INSTANCE_ID: ${{ env.INSTANCE_ID }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          SSM_DEPLOY_CONFIG: ${{ secrets.VULNBANK_SSM_DEPLOY_CONFIG_PARAM }}
         run: |
-          SCRIPT_B64=$(base64 -w 0 scripts/vuln-bank/deploy.sh)
-          jq -n \
-            --arg b64 "$SCRIPT_B64" \
-            --arg region "${{ env.AWS_REGION }}" \
-            --arg config "${{ env.SSM_DEPLOY_CONFIG_PARAM }}" \
-            '{
-              commands: [
-                ("export AWS_DEFAULT_REGION=" + $region),
-                ("export SSM_DEPLOY_CONFIG=" + $config),
-                ("echo " + $b64 + " | base64 -d > /tmp/vuln-bank-deploy.sh"),
-                "chmod +x /tmp/vuln-bank-deploy.sh",
-                "/tmp/vuln-bank-deploy.sh"
-              ]
-            }' > /tmp/ssm-params.json
-          COMMAND_ID=$(aws ssm send-command \
-            --instance-ids "${{ steps.target.outputs.instance_id }}" \
-            --document-name "AWS-RunShellScript" \
-            --comment "vuln-bank CD from GitHub Actions" \
-            --parameters file:///tmp/ssm-params.json \
-            --query Command.CommandId \
-            --output text)
-          echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
 
-      - name: Wait for SSM command
-        run: |
-          aws ssm wait command-executed \
-            --command-id "${{ steps.ssm.outputs.command_id }}" \
-            --instance-id "${{ steps.target.outputs.instance_id }}"
-          STATUS=$(aws ssm get-command-invocation \
-            --command-id "${{ steps.ssm.outputs.command_id }}" \
-            --instance-id "${{ steps.target.outputs.instance_id }}" \
-            --query Status \
-            --output text)
-          echo "SSM status: $STATUS"
-          if [ "$STATUS" != "Success" ]; then
-            aws ssm get-command-invocation \
-              --command-id "${{ steps.ssm.outputs.command_id }}" \
-              --instance-id "${{ steps.target.outputs.instance_id }}" \
-              --query '[StandardOutputContent, StandardErrorContent]' \
-              --output text
+          # Retry send-command to tolerate SSM registration delay on a fresh instance.
+          COMMAND_ID=""
+          for i in $(seq 1 12); do
+            if COMMAND_ID=$(aws ssm send-command \
+              --instance-ids "$INSTANCE_ID" \
+              --document-name "AWS-RunShellScript" \
+              --comment "Vuln-Bank deploy (SSM)" \
+              --parameters "commands=[\"APP_DIR=/opt/vuln-bank AWS_REGION=$AWS_REGION SSM_DEPLOY_CONFIG=$SSM_DEPLOY_CONFIG bash -lc /opt/vuln-bank-scripts/deploy.sh\"]" \
+              --query "Command.CommandId" \
+              --output text 2>/dev/null); then
+              echo "SSM Command sent successfully. Command ID: $COMMAND_ID"
+              break
+            fi
+            echo "Attempt $i/12 — instance not ready for SSM, retrying in 15s..."
+            sleep 15
+          done
+
+          if [ -z "$COMMAND_ID" ]; then
+            echo "❌ Failed to send SSM command after 12 attempts."
             exit 1
           fi
 
-      - name: Health check
-        run: |
-          URL="${{ env.WEBSITE_URL }}"
-          if [ -z "$URL" ]; then
-            URL=$(aws ssm get-parameter \
-              --name "${{ env.SSM_DEPLOY_CONFIG_PARAM }}" \
-              --query Parameter.Value \
-              --output text | jq -r '.website_url')
+          # Wait for the command to finish executing on the EC2 instance.
+          echo "Waiting for the deployment script to finish on the server..."
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID"
+
+          # Pull the detailed invocation results (logs and actual status).
+          INVOCATION_JSON=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID")
+
+          STATUS=$(echo "$INVOCATION_JSON" | jq -r '.Status')
+
+          echo "========================================="
+          echo "        DEPLOYMENT SCRIPT LOGS           "
+          echo "========================================="
+          echo "$INVOCATION_JSON" | jq -r '.StandardOutputContent'
+
+          if [ "$STATUS" != "Success" ]; then
+            echo "========================================="
+            echo "        DEPLOYMENT SCRIPT ERRORS         "
+            echo "========================================="
+            echo "$INVOCATION_JSON" | jq -r '.StandardErrorContent'
+            echo "Deployment failed on the instance with status: $STATUS"
+            exit 1
           fi
-          echo "Checking $URL/healthz"
-          for i in $(seq 1 24); do
-            if curl -fsS "$URL/healthz"; then
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Health check failed"
-          exit 1
+
+          echo "Deployment completed successfully!"

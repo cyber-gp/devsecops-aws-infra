@@ -1,6 +1,6 @@
 # Vuln-Bank on AWS EC2
 
-Terraform stack for [cyber-gp/devsecops-vuln-bank](https://github.com/cyber-gp/devsecops-vuln-bank) on a single EC2 instance with Docker Compose, ALB + ACM HTTPS, Route 53, and EBS persistence.
+Terraform stack for vuln-bank on a single EC2 instance with Docker Compose, ALB + ACM HTTPS, Route 53, and EBS persistence.
 
 ## Quick start
 

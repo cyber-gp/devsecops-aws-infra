@@ -32,24 +32,42 @@ ln -sf /usr/local/lib/docker/cli-plugins/docker-compose /usr/local/bin/docker-co
 systemctl enable --now amazon-ssm-agent
 
 # ---------------------------------------------------------------------------
-# Mount persistent EBS volume
+# Mount persistent EBS volume — auto-detect regardless of device naming
+# Works on Nitro (NVMe) and non-Nitro (xvd) instance types
 # ---------------------------------------------------------------------------
 mkdir -p "$DATA_MOUNT"
 
-if ! blkid "$EBS_DEVICE"; then
-  # Wait for volume attachment (up to 3 minutes)
+# Auto-detect EBS volume — look for unformatted block device
+EBS_DEVICE=""
+for dev in /dev/nvme[0-9]*n[0-9]*; do
+  if [ -b "$dev" ] && ! blkid "$dev" >/dev/null 2>&1; then
+    EBS_DEVICE="$dev"
+    break
+  fi
+done
+
+# Fallback: check xvd devices
+if [ -z "$EBS_DEVICE" ]; then
+  for dev in /dev/xvd[b-z]; do
+    if [ -b "$dev" ] && ! blkid "$dev" >/dev/null 2>&1; then
+      EBS_DEVICE="$dev"
+      break
+    fi
+  done
+fi
+
+if [ -z "$EBS_DEVICE" ]; then
+  echo "No EBS volume found — skipping mount."
+else
+  echo "Found EBS volume at $EBS_DEVICE"
+  # Wait up to 3 minutes for the device to be ready
   for i in $(seq 1 36); do
     if [ -b "$EBS_DEVICE" ]; then
       break
     fi
     sleep 5
   done
-  if [ -b "$EBS_DEVICE" ]; then
-    mkfs -t xfs "$EBS_DEVICE"
-  fi
-fi
-
-if [ -b "$EBS_DEVICE" ]; then
+  mkfs -t xfs "$EBS_DEVICE" 2>/dev/null || true
   UUID=$(blkid -s UUID -o value "$EBS_DEVICE" || true)
   if [ -n "$UUID" ] && ! grep -q "$UUID" /etc/fstab; then
     echo "UUID=$UUID $DATA_MOUNT xfs defaults,nofail 0 2" >> /etc/fstab

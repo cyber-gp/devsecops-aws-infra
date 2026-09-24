@@ -33,7 +33,7 @@ resource "aws_security_group" "alb" {
 
 resource "aws_security_group" "app" {
   name        = "${var.environment}-${var.project_name}-app-sg"
-  description = "Vuln-bank EC2 from ALB and optional SSH"
+  description = "Vuln-bank EC2 from ALB"
   vpc_id      = aws_vpc.vpc.id
 
   ingress {
@@ -42,14 +42,6 @@ resource "aws_security_group" "app" {
     to_port         = 80
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
-  }
-
-  ingress {
-    description = "SSH admin"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.admin_cidr]
   }
 
   egress {
