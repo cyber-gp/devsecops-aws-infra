@@ -20,15 +20,16 @@ resource "aws_instance" "app" {
   vpc_security_group_ids = [aws_security_group.app.id]
   iam_instance_profile   = aws_iam_instance_profile.ec2.name
 
-  user_data = base64encode(templatefile("${path.module}/user-data.sh.tpl", {
+  user_data = templatefile("${path.module}/user-data.sh.tpl", {
     aws_region         = var.aws_region
     secret_arn         = aws_secretsmanager_secret.app.arn
     app_repo_url       = var.app_repo_url
     app_repo_branch    = var.app_repo_branch
     ebs_device         = "/dev/sdf"
     data_mount         = "/data"
-    app_install_dir    = "/opt/vuln-bank"
-  }))
+    app_install_dir    = var.app_install_dir
+    deploy_script      = file("${path.module}/../../scripts/vuln-bank/deploy.sh")
+  })
 
   user_data_replace_on_change = true
 

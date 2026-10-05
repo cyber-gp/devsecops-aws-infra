@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs on EC2 via SSM Run Command. Pulls latest app code and rebuilds containers.
-set -euxo pipefail
+set -euo pipefail
 
 # Base configuration defaults
 export AWS_DEFAULT_REGION="${AWS_REGION:-us-east-2}"
@@ -30,10 +30,12 @@ if [ -d .git ]; then
   git fetch origin
   LOCAL=$(git rev-parse HEAD)
   REMOTE=$(git rev-parse origin/"$APP_REPO_BRANCH")
-  if [ "$LOCAL" = "$REMOTE" ]; then
-    echo "Already up-to-date — skipping rebuild"
-    exit 0
-  fi
+if [ "$LOCAL" = "$REMOTE" ]; then
+  echo "Application source is already up to date; continuing to refresh runtime configuration."
+else
+  git checkout "$APP_REPO_BRANCH"
+  git pull origin "$APP_REPO_BRANCH"
+fi
   git checkout "$APP_REPO_BRANCH"
   git pull origin "$APP_REPO_BRANCH"
 else
@@ -75,13 +77,13 @@ services:
     ports:
       - "80:5000"
     environment:
-      - DB_PASSWORD=${DB_PASSWORD}
+      DB_PASSWORD: $${DB_PASSWORD}
     volumes:
       - /data/vuln-bank/uploads:/app/static/uploads
   db:
     ports: []
     environment:
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      POSTGRES_PASSWORD: $${DB_PASSWORD}
     volumes:
       - /data/vuln-bank/volumes/postgres_data:/var/lib/postgresql/data
 COMPOSE

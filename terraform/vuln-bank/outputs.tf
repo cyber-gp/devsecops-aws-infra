@@ -27,8 +27,3 @@ output "app_secret_arn" {
 output "ssm_instance_id_parameter" {
   value = aws_ssm_parameter.ec2_instance_id.name
 }
-
-output "github_deploy_role_arn" {
-  description = "Set as GitHub variable VULNBANK_AWS_ROLE_ARN"
-  value       = var.github_oidc_enabled ? aws_iam_role.github_deploy[0].arn : null
-}

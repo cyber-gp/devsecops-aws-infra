@@ -1,45 +1,43 @@
 variable "aws_region" {
   description = "AWS region"
   type        = string
-  default     = "us-east-2"
 }
 
 variable "project_name" {
   description = "Project name used in resource naming"
   type        = string
-  default     = "vulnbank"
+  default     = "vuln-bankapp"
 }
 
 variable "environment" {
-  description = "Environment name (dev, staging, prod)"
+  description = "Environment name (test, staging, prod)"
   type        = string
-  default     = "dev"
 }
 
 variable "vpc_cidr" {
   description = "VPC CIDR block"
   type        = string
-  default     = "10.1.0.0/16"
+  default     = "10.0.0.0/16"
 }
 
 variable "public_subnet_az1_cidr" {
   type    = string
-  default = "10.1.0.0/24"
+  default = "10.0.1.0/24"
 }
 
 variable "public_subnet_az2_cidr" {
   type    = string
-  default = "10.1.1.0/24"
+  default = "10.0.2.0/24"
 }
 
 variable "private_app_subnet_az1_cidr" {
   type    = string
-  default = "10.1.2.0/24"
+  default = "10.0.3.0/24"
 }
 
 variable "private_app_subnet_az2_cidr" {
   type    = string
-  default = "10.1.3.0/24"
+  default = "10.0.4.0/24"
 }
 
 variable "domain_name" {
@@ -50,12 +48,11 @@ variable "domain_name" {
 variable "record_name" {
   description = "DNS record prefix (app.example.com when record_name is app)"
   type        = string
-  default     = "app"
 }
 
 variable "instance_type" {
   type    = string
-  default = "t3.small"
+  default = "t3.medium"
 }
 
 variable "ebs_size_gb" {
@@ -73,15 +70,15 @@ variable "app_repo_branch" {
   default = "main"
 }
 
+variable "app_install_dir" {
+  description = "Directory on EC2 where the application repository is installed"
+  type        = string
+  default     = "/opt/vuln-bank"
+}
+
 variable "health_check_path" {
   type    = string
   default = "/health"
-}
-
-variable "github_repository" {
-  description = "GitHub repo for OIDC deploy role trust (org/repo)"
-  type        = string
-  default     = "cyber-gp/devsecops-aws-infra"
 }
 
 variable "db_name" {
@@ -93,7 +90,6 @@ variable "db_name" {
 variable "db_user" {
   description = "PostgreSQL username (non-sensitive; set in TFC or tfvars)"
   type        = string
-  default     = "postgres"
 }
 
 variable "db_host" {

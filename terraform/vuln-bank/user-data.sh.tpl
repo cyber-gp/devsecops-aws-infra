@@ -1,5 +1,5 @@
 #!/bin/bash
-set -euxo pipefail
+set -euo pipefail
 
 AWS_REGION="${aws_region}"
 SECRET_ARN="${secret_arn}"
@@ -30,6 +30,12 @@ chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 ln -sf /usr/local/lib/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
 
 systemctl enable --now amazon-ssm-agent
+
+install -d -m 0755 /opt/vuln-bank-scripts
+cat > /opt/vuln-bank-scripts/deploy.sh <<'DEPLOY_SCRIPT'
+${deploy_script}
+DEPLOY_SCRIPT
+chmod 700 /opt/vuln-bank-scripts/deploy.sh
 
 # ---------------------------------------------------------------------------
 # Mount persistent EBS volume — auto-detect regardless of device naming
@@ -123,10 +129,14 @@ services:
   web:
     ports:
       - "80:5000"
+    environment:
+      DB_PASSWORD: $${DB_PASSWORD}
     volumes:
       - /data/vuln-bank/uploads:/app/static/uploads
   db:
     ports: []
+    environment:
+      POSTGRES_PASSWORD: $${DB_PASSWORD}
     volumes:
       - /data/vuln-bank/volumes/postgres_data:/var/lib/postgresql/data
 COMPOSE
@@ -138,12 +148,12 @@ if [ ! -f "$APP_DIR/start.sh" ]; then
   cat > "$APP_DIR/start.sh" <<'START'
 #!/bin/sh
 set -eu
-DB_HOST="${DB_HOST:-db}"
-DB_PORT="${DB_PORT:-5432}"
-DB_USER="${DB_USER:-postgres}"
-DB_NAME="${DB_NAME:-vulnerable_bank}"
-echo "Waiting for PostgreSQL at ${DB_HOST}:${DB_PORT}..."
-until pg_isready -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" >/dev/null 2>&1; do
+DB_HOST="$${DB_HOST:-db}"
+DB_PORT="$${DB_PORT:-5432}"
+DB_USER="$${DB_USER:-postgres}"
+DB_NAME="$${DB_NAME:-vulnerable_bank}"
+echo "Waiting for PostgreSQL at $${DB_HOST}:$${DB_PORT}..."
+until pg_isready -h "$${DB_HOST}" -p "$${DB_PORT}" -U "$${DB_USER}" -d "$${DB_NAME}" >/dev/null 2>&1; do
   sleep 2
 done
 echo "Starting Flask dev server (debug mode)..."
