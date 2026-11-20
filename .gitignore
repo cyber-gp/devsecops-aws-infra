@@ -17,3 +17,5 @@ __pycache__/
 # Vuln-bank Terraform local vars (may contain secrets)
 terraform/vuln-bank/terraform.tfvars
 terraform/vuln-bank/*.auto.tfvars
+
+*.vscode
