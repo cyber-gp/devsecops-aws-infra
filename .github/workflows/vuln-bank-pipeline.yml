@@ -1,0 +1,37 @@
+name: Vuln-Bank CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/vuln-bank/**"
+      - "terraform/vuln-bank/**"
+      - ".github/workflows/vuln-bank-pipeline.yml"
+      - ".github/workflows/security-scan.yml"
+      - ".github/workflows/infra-provision.yml"
+      - ".github/workflows/app-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+jobs:
+  security:
+    name: Security Gate
+    uses: ./.github/workflows/security-scan.yml
+    secrets: inherit
+
+  infra:
+    name: Provision Infra
+    needs: security
+    uses: ./.github/workflows/infra-provision.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy App
+    needs: infra
+    uses: ./.github/workflows/app-deploy.yml
+    secrets: inherit

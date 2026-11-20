@@ -1,50 +1,25 @@
 name: Deploy Vuln-Bank App
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "scripts/vuln-bank/**"
-      - "terraform/vuln-bank/**"
-      - ".github/workflows/vuln-bank-deploy.yml"
-
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  terraform:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Configure Terraform Cloud credentials
-        uses: hashicorp/setup-terraform@v3
-        with:
-          cli_config_credentials_token: ${{ secrets.TFC_TOKEN }}
-
-      - name: Terraform Apply
-        run: |
-          cd terraform/vuln-bank
-          terraform init
-          terraform plan -out=tfplan
-          terraform apply -auto-approve
-
   deploy:
-    # Deploy runs after infra is applied. On first provisioning the instance may
-    # not be registered with SSM yet, so the send-command step retries with backoff.
-    needs: terraform
+    # Deploy runs after infra is applied (enforced by the orchestrator's `needs:`).
+    # On first provisioning the instance may not be registered with SSM yet,
+    # so the send-command step retries with backoff.
     runs-on: ubuntu-latest
     steps:
       - name: Authenticate GitHub to AWS for App Deploy
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::181483249270:role/github-actions-role
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Get instance id from SSM
         env:
@@ -56,8 +31,7 @@ jobs:
 
       - name: Run deploy on EC2 via SSM
         env:
-          INSTANCE_ID: ${{ env.INSTANCE_ID }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
           SSM_DEPLOY_CONFIG: ${{ secrets.VULNBANK_SSM_DEPLOY_CONFIG_PARAM }}
         run: |
           set -euo pipefail
