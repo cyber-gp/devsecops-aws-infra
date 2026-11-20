@@ -18,4 +18,4 @@ __pycache__/
 terraform/vuln-bank/terraform.tfvars
 terraform/vuln-bank/*.auto.tfvars
 
-*.vscode
+/.vscode
