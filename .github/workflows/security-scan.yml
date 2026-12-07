@@ -1,189 +1,189 @@
-# name: Security Scan
+name: Security Scan
 
-# on:
-#   workflow_call:
-#   workflow_dispatch:
-#   pull_request:
-#     branches:
-#       - main
-#     paths:
-#       - "scripts/vuln-bank/**"
-#       - "terraform/vuln-bank/**"
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "scripts/vuln-bank/**"
+      - "terraform/vuln-bank/**"
 
-# permissions:
-#   contents: read
-#   security-events: write
+permissions:
+  contents: read
+  security-events: write
 
-# jobs:
-#   iac-scan:
-#     name: Terraform IaC Scan (Checkov)
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+jobs:
+  iac-scan:
+    name: Terraform IaC Scan (Checkov)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-#       - name: Run Checkov on Terraform
-#         uses: bridgecrewio/checkov-action@v12
-#         with:
-#           directory: terraform/vuln-bank
-#           framework: terraform
-#           soft_fail: false
-#           output_format: cli,sarif
-#           output_file_path: console,checkov-results.sarif
+      - name: Run Checkov on Terraform
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform/vuln-bank
+          framework: terraform
+          soft_fail: false
+          output_format: cli,sarif
+          output_file_path: console,checkov-results.sarif
 
-#       - name: Upload SARIF to GitHub Security tab
-#         if: always()
-#         uses: github/codeql-action/upload-sarif@v3
-#         with:
-#           sarif_file: checkov-results.sarif
+      - name: Upload SARIF to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: checkov-results.sarif
 
-#   secret-scan:
-#     name: Secret Scan (Gitleaks)
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#         with:
-#           fetch-depth: 0
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-#       - name: Run Gitleaks
-#         uses: gitleaks/gitleaks-action@v2
-#         env:
-#           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-#   dependency-scan:
-#     name: Dependency / SCA Scan (Trivy)
-#     # Reads lockfiles/manifests (package-lock.json, requirements.txt, go.sum, etc.)
-#     # and flags known-CVE packages. This is NOT static analysis of your own code.
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+  dependency-scan:
+    name: Dependency / SCA Scan (Trivy)
+    # Reads lockfiles/manifests (package-lock.json, requirements.txt, go.sum, etc.)
+    # and flags known-CVE packages. This is NOT static analysis of your own code.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-#       - name: Run Trivy dependency scan
-#         uses: aquasecurity/trivy-action@0.28.0
-#         with:
-#           scan-type: fs
-#           scanners: vuln
-#           scan-ref: scripts/vuln-bank
-#           severity: CRITICAL,HIGH
-#           exit-code: 1
-#           format: table
+      - name: Run Trivy dependency scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln
+          scan-ref: scripts/vuln-bank
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          format: table
 
-#   sast-scan:
-#     name: SAST (Semgrep)
-#     # Static analysis of your actual application source for logic flaws:
-#     # injection, broken auth, insecure deserialization, etc.
-#     runs-on: ubuntu-latest
-#     container:
-#       image: semgrep/semgrep
-#     steps:
-#       - uses: actions/checkout@v4
+  sast-scan:
+    name: SAST (Semgrep)
+    # Static analysis of your actual application source for logic flaws:
+    # injection, broken auth, insecure deserialization, etc.
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
 
-#       - name: Run Semgrep
-#         run: |
-#           semgrep scan \
-#             --config p/owasp-top-ten \
-#             --config p/ci \
-#             --sarif --output semgrep-results.sarif \
-#             --error \
-#             scripts/vuln-bank
+      - name: Run Semgrep
+        run: |
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/ci \
+            --sarif --output semgrep-results.sarif \
+            --error \
+            scripts/vuln-bank
 
-#       - name: Upload SARIF to GitHub Security tab
-#         if: always()
-#         uses: github/codeql-action/upload-sarif@v3
-#         with:
-#           sarif_file: semgrep-results.sarif
+      - name: Upload SARIF to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep-results.sarif
 
-#   container-scan:
-#     name: Container Image Scan (Trivy)
-#     # Scans the BUILT image (OS packages, layers) — different from the
-#     # filesystem/lockfile scan above. Adjust the Dockerfile path/context
-#     # below to match your actual Dockerfile location.
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+  container-scan:
+    name: Container Image Scan (Trivy)
+    # Scans the BUILT image (OS packages, layers) — different from the
+    # filesystem/lockfile scan above. Adjust the Dockerfile path/context
+    # below to match your actual Dockerfile location.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-#       - name: Build image
-#         run: |
-#           docker build \
-#             -t vuln-bank:${{ github.sha }} \
-#             -f scripts/vuln-bank/Dockerfile \
-#             scripts/vuln-bank
+      - name: Build image
+        run: |
+          docker build \
+            -t vuln-bank:${{ github.sha }} \
+            -f scripts/vuln-bank/Dockerfile \
+            scripts/vuln-bank
 
-#       - name: Scan image with Trivy
-#         uses: aquasecurity/trivy-action@0.28.0
-#         with:
-#           image-ref: vuln-bank:${{ github.sha }}
-#           severity: CRITICAL,HIGH
-#           exit-code: 1
-#           format: table
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: vuln-bank:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          format: table
 
-#   dast-ephemeral:
-#     name: DAST - Ephemeral Deploy & Scan (OWASP ZAP)
-#     # Builds the image, runs it as a throwaway container on this runner,
-#     # scans it, then tears everything down. Nothing here touches real infra,
-#     # so this acts as a pre-deploy gate rather than a post-deploy report.
-#     # NOTE: this assumes the app is self-contained (no external DB/service
-#     # dependency). If it needs a backing DB, swap the "Run app container"
-#     # step for a docker-compose up targeting a compose file that includes it.
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+  dast-ephemeral:
+    name: DAST - Ephemeral Deploy & Scan (OWASP ZAP)
+    # Builds the image, runs it as a throwaway container on this runner,
+    # scans it, then tears everything down. Nothing here touches real infra,
+    # so this acts as a pre-deploy gate rather than a post-deploy report.
+    # NOTE: this assumes the app is self-contained (no external DB/service
+    # dependency). If it needs a backing DB, swap the "Run app container"
+    # step for a docker-compose up targeting a compose file that includes it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-#       - name: Build image
-#         run: |
-#           docker build \
-#             -t vuln-bank:${{ github.sha }} \
-#             -f scripts/vuln-bank/Dockerfile \
-#             scripts/vuln-bank
+      - name: Build image
+        run: |
+          docker build \
+            -t vuln-bank:${{ github.sha }} \
+            -f scripts/vuln-bank/Dockerfile \
+            scripts/vuln-bank
 
-#       - name: Create isolated network
-#         run: docker network create dast-net
+      - name: Create isolated network
+        run: docker network create dast-net
 
-#       - name: Run app container (ephemeral)
-#         run: |
-#           docker run -d \
-#             --name vuln-bank-app \
-#             --network dast-net \
-#             -p 8080:8080 \
-#             vuln-bank:${{ github.sha }}
+      - name: Run app container (ephemeral)
+        run: |
+          docker run -d \
+            --name vuln-bank-app \
+            --network dast-net \
+            -p 8080:8080 \
+            vuln-bank:${{ github.sha }}
 
-#       - name: Wait for app to be ready
-#         run: |
-#           for i in $(seq 1 30); do
-#             if curl -sf http://localhost:8080/ > /dev/null; then
-#               echo "App is up."
-#               exit 0
-#             fi
-#             echo "Waiting for app... ($i/30)"
-#             sleep 5
-#           done
-#           echo "App never became ready."
-#           docker logs vuln-bank-app
-#           exit 1
+      - name: Wait for app to be ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/ > /dev/null; then
+              echo "App is up."
+              exit 0
+            fi
+            echo "Waiting for app... ($i/30)"
+            sleep 5
+          done
+          echo "App never became ready."
+          docker logs vuln-bank-app
+          exit 1
 
-#       - name: Run ZAP baseline scan
-#         run: |
-#           mkdir -p zap-report
-#           chmod 777 zap-report
-#           docker run --rm \
-#             --network dast-net \
-#             -v ${{ github.workspace }}/zap-report:/zap/wrk/:rw \
-#             -t ghcr.io/zaproxy/zaproxy:stable \
-#             zap-baseline.py \
-#             -t http://vuln-bank-app:8080 \
-#             -r zap-report.html \
-#             -J zap-report.json \
-#             -c .zap/rules.tsv
+      - name: Run ZAP baseline scan
+        run: |
+          mkdir -p zap-report
+          chmod 777 zap-report
+          docker run --rm \
+            --network dast-net \
+            -v ${{ github.workspace }}/zap-report:/zap/wrk/:rw \
+            -t ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t http://vuln-bank-app:8080 \
+            -r zap-report.html \
+            -J zap-report.json \
+            -c .zap/rules.tsv
 
-#       - name: Upload ZAP report
-#         if: always()
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: zap-dast-report
-#           path: zap-report/
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-dast-report
+          path: zap-report/
 
-#       # Teardown runs regardless of scan outcome, success or fail.
-#       - name: Tear down ephemeral environment
-#         if: always()
-#         run: |
-#           docker rm -f vuln-bank-app || true
-#           docker network rm dast-net || true
+      # Teardown runs regardless of scan outcome, success or fail.
+      - name: Tear down ephemeral environment
+        if: always()
+        run: |
+          docker rm -f vuln-bank-app || true
+          docker network rm dast-net || true
