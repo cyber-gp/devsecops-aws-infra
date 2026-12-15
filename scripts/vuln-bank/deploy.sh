@@ -1,5 +1,7 @@
 #!/bin/bash
 # Runs on EC2 via SSM Run Command. Pulls latest app code and rebuilds containers.
+# The app is vendored in this repo under vuln-bank-main/; EC2 clones this repo
+# and deploys from that subdirectory (see app_subdir in the SSM deploy config).
 set -euo pipefail
 
 # Base configuration defaults
@@ -7,16 +9,12 @@ export AWS_DEFAULT_REGION="${AWS_REGION:-us-east-2}"
 SSM_DEPLOY_CONFIG="${SSM_DEPLOY_CONFIG:-/dev/vulnbank/deploy_config}"
 COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-vulnbank}"
 
-# Allow overriding from file if it exists
-if [ -f /aws/default/SSM_DEPLOY_CONFIG ]; then
-  SSM_DEPLOY_CONFIG=$(cat /aws/default/SSM_DEPLOY_CONFIG)
-fi
-
 # Fetch configuration from SSM
 CONFIG_JSON=$(aws ssm get-parameter --name "$SSM_DEPLOY_CONFIG" --query Parameter.Value --output text)
 
 # Safe jq parsing with fallbacks to prevent destructive variable overwrites
 APP_DIR=$(echo "$CONFIG_JSON" | jq -r '.app_install_dir // "/opt/vuln-bank"')
+APP_SUBDIR=$(echo "$CONFIG_JSON" | jq -r '.app_subdir // "vuln-bank-main"')
 APP_REPO_URL=$(echo "$CONFIG_JSON" | jq -r '.app_repo_url')
 APP_REPO_BRANCH=$(echo "$CONFIG_JSON" | jq -r '.app_repo_branch // "main"')
 SECRET_ARN=$(echo "$CONFIG_JSON" | jq -r '.secret_arn')
@@ -25,34 +23,19 @@ SECRET_ARN=$(echo "$CONFIG_JSON" | jq -r '.secret_arn')
 mkdir -p "$APP_DIR"
 cd "$APP_DIR"
 
-# After cd "$APP_DIR"
-if [ -d .git ]; then
-  git fetch origin
-  LOCAL=$(git rev-parse HEAD)
-  REMOTE=$(git rev-parse origin/"$APP_REPO_BRANCH")
-if [ "$LOCAL" = "$REMOTE" ]; then
-  echo "Application source is already up to date; continuing to refresh runtime configuration."
-else
-  git checkout "$APP_REPO_BRANCH"
-  git pull origin "$APP_REPO_BRANCH"
-fi
-  git checkout "$APP_REPO_BRANCH"
-  git pull origin "$APP_REPO_BRANCH"
-else
-  git clone --branch "$APP_REPO_BRANCH" "$APP_REPO_URL" "$APP_DIR"
-fi
-
-# Resilient Git Logic to avoid "clone into populated directory" errors
+# Sync the clone to the remote branch (clone on first deploy, reset after)
 if [ ! -d .git ]; then
-  git init
-  git remote add origin "$APP_REPO_URL"
+  git clone --branch "$APP_REPO_BRANCH" "$APP_REPO_URL" "$APP_DIR"
+else
+  git remote set-url origin "$APP_REPO_URL"
+  git fetch origin
+  git checkout "$APP_REPO_BRANCH"
+  git reset --hard origin/"$APP_REPO_BRANCH"
+  git clean -fd
 fi
 
-# Force a clean sync to ensure the EC2 directory exactly matches the remote branch
-git remote set-url origin "$APP_REPO_URL"
-git fetch origin
-git reset --hard origin/"$APP_REPO_BRANCH"
-git clean -fd
+# Deploy from the vendored app subdirectory
+cd "$APP_DIR/$APP_SUBDIR"
 
 # Fetch database and API secrets
 SECRET_JSON=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --query SecretString --output text)
@@ -60,7 +43,7 @@ DB_PASSWORD=$(echo "$SECRET_JSON" | jq -r '.DB_PASSWORD')
 DEEPSEEK_API_KEY=$(echo "$SECRET_JSON" | jq -r '.DEEPSEEK_API_KEY // empty')
 
 # Generate environment file (docker compose interpolates ${DB_PASSWORD} from this)
-cat > "$APP_DIR/.env" <<EOF
+cat > "$APP_DIR/$APP_SUBDIR/.env" <<EOF
 DB_NAME=vulnerable_bank
 DB_USER=postgres
 DB_PASSWORD=$DB_PASSWORD
@@ -70,16 +53,22 @@ DEEPSEEK_API_KEY=$DEEPSEEK_API_KEY
 EOF
 
 # Production compose override: no public Postgres port, persist volumes on EBS,
-# and inject the real DB password (from .env) into both containers.
-cat > "$APP_DIR/docker-compose.prod.yml" <<'COMPOSE'
+# and inject the real DB password (from .env) into every service that uses it.
+# The upstream compose hardcodes DB_PASSWORD=postgres / POSTGRES_PASSWORD=postgres
+# in web, xss-cleaner and db, so all three must be overridden here.
+cat > "$APP_DIR/$APP_SUBDIR/docker-compose.prod.yml" <<'COMPOSE'
 services:
   web:
     ports:
       - "80:5000"
     environment:
       DB_PASSWORD: $${DB_PASSWORD}
+      DEEPSEEK_API_KEY: $${DEEPSEEK_API_KEY}
     volumes:
       - /data/vuln-bank/uploads:/app/static/uploads
+  xss-cleaner:
+    environment:
+      DB_PASSWORD: $${DB_PASSWORD}
   db:
     ports: []
     environment:

@@ -1,0 +1,39 @@
+name: Terraform Plan
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "terraform/vuln-bank/**"
+      - "scripts/vuln-bank/**"
+      - "vuln-bank-main/**"
+      - ".github/workflows/terraform-plan.yml"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: tf-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Configure Terraform Cloud credentials
+        uses: hashicorp/setup-terraform@v3
+        with:
+          cli_config_credentials_token: ${{ secrets.TFC_TOKEN }}
+          terraform_version: 1.9.x
+
+      - name: Terraform Init
+        run: terraform -chdir=terraform/vuln-bank init
+
+      - name: Terraform Plan
+        run: terraform -chdir=terraform/vuln-bank plan -out=tfplan

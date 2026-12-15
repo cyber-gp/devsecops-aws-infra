@@ -8,6 +8,7 @@ on:
       - main
     paths:
       - "scripts/vuln-bank/**"
+      - "vuln-bank-main/**"
       - "terraform/vuln-bank/**"
 
 permissions:
@@ -62,7 +63,7 @@ jobs:
         with:
           scan-type: fs
           scanners: vuln
-          scan-ref: scripts/vuln-bank
+          scan-ref: vuln-bank-main
           severity: CRITICAL,HIGH
           exit-code: 1
           format: table
@@ -84,7 +85,7 @@ jobs:
             --config p/ci \
             --sarif --output semgrep-results.sarif \
             --error \
-            scripts/vuln-bank
+            vuln-bank-main
 
       - name: Upload SARIF to GitHub Security tab
         if: always()
@@ -105,8 +106,8 @@ jobs:
         run: |
           docker build \
             -t vuln-bank:${{ github.sha }} \
-            -f scripts/vuln-bank/Dockerfile \
-            scripts/vuln-bank
+            -f vuln-bank-main/Dockerfile \
+            vuln-bank-main
 
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@0.35.0
@@ -132,11 +133,23 @@ jobs:
         run: |
           docker build \
             -t vuln-bank:${{ github.sha }} \
-            -f scripts/vuln-bank/Dockerfile \
-            scripts/vuln-bank
+            -f vuln-bank-main/Dockerfile \
+            vuln-bank-main
 
       - name: Create isolated network
         run: docker network create dast-net
+
+      # The app needs PostgreSQL (start.sh waits for pg_isready), so run a
+      # throwaway db container alongside the app on the isolated network.
+      - name: Run database container (ephemeral)
+        run: |
+          docker run -d \
+            --name vuln-bank-db \
+            --network dast-net \
+            -e POSTGRES_DB=vulnerable_bank \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=postgres \
+            postgres:13
 
       - name: Run app container (ephemeral)
         run: |
@@ -144,6 +157,11 @@ jobs:
             --name vuln-bank-app \
             --network dast-net \
             -p 8080:8080 \
+            -e DB_NAME=vulnerable_bank \
+            -e DB_USER=postgres \
+            -e DB_PASSWORD=postgres \
+            -e DB_HOST=vuln-bank-db \
+            -e DB_PORT=5432 \
             vuln-bank:${{ github.sha }}
 
       - name: Wait for app to be ready
@@ -185,5 +203,5 @@ jobs:
       - name: Tear down ephemeral environment
         if: always()
         run: |
-          docker rm -f vuln-bank-app || true
+          docker rm -f vuln-bank-app vuln-bank-db || true
           docker network rm dast-net || true

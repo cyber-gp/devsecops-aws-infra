@@ -13,6 +13,7 @@ resource "aws_ssm_parameter" "deploy_config" {
   type = "String"
   value = jsonencode({
     app_install_dir = var.app_install_dir
+    app_subdir      = var.app_subdir
     app_repo_url    = var.app_repo_url
     app_repo_branch = var.app_repo_branch
     secret_arn      = aws_secretsmanager_secret.app.arn

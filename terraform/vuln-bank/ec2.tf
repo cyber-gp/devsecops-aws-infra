@@ -28,6 +28,7 @@ resource "aws_instance" "app" {
     ebs_device         = "/dev/sdf"
     data_mount         = "/data"
     app_install_dir    = var.app_install_dir
+    app_subdir         = var.app_subdir
     deploy_script      = file("${path.module}/../../scripts/vuln-bank/deploy.sh")
   })
 

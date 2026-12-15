@@ -108,12 +108,12 @@ Set variable `github_repository` in Terraform to match your fork (default `cyber
 
 ### Automatic
 
-- Push changes to `scripts/vuln-bank/**` (or trigger manually) to redeploy the app via SSM.
+- Push changes to `scripts/vuln-bank/**` or `vuln-bank-main/**` (or trigger manually) to redeploy the app via SSM.
 - Run workflow **Deploy Vuln-Bank App** manually from Actions (optional).
 
 ### From app repo (optional)
 
-This repo is the single automation source. The EC2 instance pulls the app repo at runtime, so typical redeploy is done by triggering this repo’s workflow (or pushing changes under `scripts/vuln-bank/**`).
+This repo is the single automation source. The app is vendored under `vuln-bank-main/`; the EC2 instance clones this repo at runtime and deploys from that subdirectory, so typical redeploy is done by triggering this repo’s workflow (or pushing changes under `scripts/vuln-bank/**` or `vuln-bank-main/**`).
 
 If you still want “push in app repo triggers infra CD”, you must implement that dispatch in the app repo (outside this repo) and document the event type + handler workflow here.
 
@@ -123,7 +123,7 @@ If you still want “push in app repo triggers infra CD”, you must implement t
 2. Reads EC2 id from SSM.
 3. Runs [`scripts/vuln-bank/deploy.sh`](../scripts/vuln-bank/deploy.sh) on the instance via SSM.
 4. `git pull` on `/opt/vuln-bank`, refresh `.env` from Secrets Manager, `docker compose up -d --build`.
-5. `curl` **`/health`** on the public HTTPS URL (see `devsecops-vuln-bank/Dockerfile` and `devsecops-vuln-bank/docker-compose.yml` health endpoints).
+5. `curl` **`/healthz`** on the public HTTPS URL (see `vuln-bank-main/Dockerfile` and `vuln-bank-main/docker-compose.yml` health endpoints).
 
 ## 4. Operations
 
@@ -151,7 +151,7 @@ docker compose -p vulnbank up -d --build
 | Issue | Check |
 |-------|--------|
 | ACM stuck pending | Route 53 NS delegated? Validation records in zone? |
-| ALB unhealthy | SSM to instance: `curl localhost/health`, `docker compose ps` |
+| ALB unhealthy | SSM to instance: `curl localhost/healthz`, `docker compose ps` |
 | SSM command failed | Instance has `AmazonSSMManagedInstanceCore`; agent running |
 | GitHub OIDC denied | `sub` matches `repo:ORG/aws-demo-projects:*`; role ARN in vars |
 | TFC apply denied | `TFC_AWS_RUN_ROLE_ARN` trust `sub` matches workspace |

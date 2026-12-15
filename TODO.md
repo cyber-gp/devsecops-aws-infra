@@ -20,4 +20,4 @@
 - [ ] Registrar delegated NS == `route53_nameservers` output
 - [ ] ALB HTTPS listener is present and forwards to healthy targets
 - [ ] GitHub Actions deploy updates container successfully via SSM
-- [ ] App `/health` passes
+- [ ] App `/healthz` passes

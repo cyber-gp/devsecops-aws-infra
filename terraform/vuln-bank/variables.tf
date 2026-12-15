@@ -61,8 +61,9 @@ variable "ebs_size_gb" {
 }
 
 variable "app_repo_url" {
-  type    = string
-  default = "https://github.com/cyber-gp/devsecops-vuln-bank.git"
+  description = "Repo cloned on EC2 at deploy time (app is vendored in this repo under app_subdir)"
+  type        = string
+  default     = "https://github.com/cyber-gp/devsecops-aws-infra.git"
 }
 
 variable "app_repo_branch" {
@@ -71,14 +72,21 @@ variable "app_repo_branch" {
 }
 
 variable "app_install_dir" {
-  description = "Directory on EC2 where the application repository is installed"
+  description = "Directory on EC2 where this repository is cloned"
   type        = string
   default     = "/opt/vuln-bank"
 }
 
+variable "app_subdir" {
+  description = "Subdirectory of the cloned repo containing the application (Dockerfile/docker-compose.yml)"
+  type        = string
+  default     = "vuln-bank-main"
+}
+
 variable "health_check_path" {
-  type    = string
-  default = "/health"
+  description = "ALB target-group health check path (must match the app's health endpoint)"
+  type        = string
+  default     = "/healthz"
 }
 
 variable "db_name" {

@@ -6,10 +6,12 @@ on:
       - main
     paths:
       - "scripts/vuln-bank/**"
+      - "vuln-bank-main/**"
       - "terraform/vuln-bank/**"
       - ".github/workflows/vuln-bank-pipeline.yml"
       - ".github/workflows/security-scan.yml"
-      - ".github/workflows/infra-provision.yml"
+      - ".github/workflows/terraform-plan.yml"
+      - ".github/workflows/terraform-apply.yml"
       - ".github/workflows/app-deploy.yml"
   workflow_dispatch:
 
@@ -24,14 +26,8 @@ jobs:
     uses: ./.github/workflows/security-scan.yml
     secrets: inherit
 
-  infra:
-    name: Provision Infra
-    needs: security
-    uses: ./.github/workflows/infra-provision.yml
-    secrets: inherit
-
   deploy:
     name: Deploy App
-    needs: infra
+    needs: security
     uses: ./.github/workflows/app-deploy.yml
     secrets: inherit

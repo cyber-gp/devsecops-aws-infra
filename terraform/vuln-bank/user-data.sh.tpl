@@ -8,6 +8,7 @@ APP_REPO_BRANCH="${app_repo_branch}"
 EBS_DEVICE="${ebs_device}"
 DATA_MOUNT="${data_mount}"
 APP_DIR="${app_install_dir}"
+APP_SUBDIR="${app_subdir}"
 COMPOSE_PROJECT_NAME="vulnbank"
 
 export AWS_DEFAULT_REGION="$AWS_REGION"
@@ -104,17 +105,16 @@ else
   git pull origin "$APP_REPO_BRANCH"
 fi
 
-cd "$APP_DIR"
+cd "$APP_DIR/$APP_SUBDIR"
 
 # ---------------------------------------------------------------------------
 # Write .env from Secrets Manager
 # ---------------------------------------------------------------------------
 SECRET_JSON=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --query SecretString --output text)
 DB_PASSWORD=$(echo "$SECRET_JSON" | jq -r '.DB_PASSWORD')
-POSTGRES_PASSWORD=$(echo "$SECRET_JSON" | jq -r '.POSTGRES_PASSWORD')
 DEEPSEEK_API_KEY=$(echo "$SECRET_JSON" | jq -r '.DEEPSEEK_API_KEY // empty')
 
-cat > "$APP_DIR/.env" <<ENVFILE
+cat > "$APP_DIR/$APP_SUBDIR/.env" <<ENVFILE
 DB_NAME=vulnerable_bank
 DB_USER=postgres
 DB_PASSWORD=$DB_PASSWORD
@@ -123,16 +123,23 @@ DB_PORT=5432
 DEEPSEEK_API_KEY=$DEEPSEEK_API_KEY
 ENVFILE
 
-# Production compose override: no public Postgres port, persist volumes on EBS
-cat > "$APP_DIR/docker-compose.prod.yml" <<'COMPOSE'
+# Production compose override: no public Postgres port, persist volumes on EBS,
+# and inject the real DB password (from .env) into every service that uses it.
+# The upstream compose hardcodes DB_PASSWORD=postgres / POSTGRES_PASSWORD=postgres
+# in web, xss-cleaner and db, so all three must be overridden here.
+cat > "$APP_DIR/$APP_SUBDIR/docker-compose.prod.yml" <<'COMPOSE'
 services:
   web:
     ports:
       - "80:5000"
     environment:
       DB_PASSWORD: $${DB_PASSWORD}
+      DEEPSEEK_API_KEY: $${DEEPSEEK_API_KEY}
     volumes:
       - /data/vuln-bank/uploads:/app/static/uploads
+  xss-cleaner:
+    environment:
+      DB_PASSWORD: $${DB_PASSWORD}
   db:
     ports: []
     environment:
@@ -142,25 +149,6 @@ services:
 COMPOSE
 
 export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
-
-# Ensure start.sh exists (some branches use python app.py directly in Dockerfile)
-if [ ! -f "$APP_DIR/start.sh" ]; then
-  cat > "$APP_DIR/start.sh" <<'START'
-#!/bin/sh
-set -eu
-DB_HOST="$${DB_HOST:-db}"
-DB_PORT="$${DB_PORT:-5432}"
-DB_USER="$${DB_USER:-postgres}"
-DB_NAME="$${DB_NAME:-vulnerable_bank}"
-echo "Waiting for PostgreSQL at $${DB_HOST}:$${DB_PORT}..."
-until pg_isready -h "$${DB_HOST}" -p "$${DB_PORT}" -U "$${DB_USER}" -d "$${DB_NAME}" >/dev/null 2>&1; do
-  sleep 2
-done
-echo "Starting Flask dev server (debug mode)..."
-exec python app.py
-START
-  chmod +x "$APP_DIR/start.sh"
-fi
 
 docker compose -p "$COMPOSE_PROJECT_NAME" build
 docker compose -p "$COMPOSE_PROJECT_NAME" up -d
