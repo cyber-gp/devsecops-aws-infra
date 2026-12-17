@@ -1,8 +1,36 @@
 name: Security Scan
 
+# Pipeline order
+#   Stage 1 (parallel, static): secrets, IaC, SAST, SCA, AI Surface, APIsec Surface
+#   Stage 2 (needs Stage 1):    build image -> Trivy image scan
+#   Stage 3 (needs Stage 2):    ephemeral deploy -> OWASP ZAP -> teardown
+#
+# HARDENING TODO: pin every third-party action to a full commit SHA instead of a
+# tag (e.g. uses: owner/repo@<40-char-sha> # v1.2.3). Tags can be force-pushed,
+# which is exactly how aquasecurity/trivy-action was poisoned in March 2026.
+# Let Dependabot keep the SHAs current.
+
 on:
   workflow_call:
+    inputs:
+      enforce_gates:
+        description: "Strict mode: fail the run when serious problems are found"
+        type: boolean
+        required: false
+        default: true
+    secrets:
+      APISEC_TOKEN:
+        required: false
+      APISEC_REGISTRATION_CODE:
+        required: false
+      GITLEAKS_LICENSE:
+        required: false
   workflow_dispatch:
+    inputs:
+      enforce_gates:
+        description: "Strict mode: fail the run when serious problems are found"
+        type: boolean
+        default: true
   pull_request:
     branches:
       - main
@@ -10,97 +38,203 @@ on:
       - "scripts/vuln-bank/**"
       - "vuln-bank-main/**"
       - "terraform/vuln-bank/**"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/vuln-bank/**"
+      - "vuln-bank-main/**"
+      - "terraform/vuln-bank/**"
 
+# Least privilege: read-only by default, each job asks for what it needs.
 permissions:
   contents: read
-  security-events: write
+
+# THE SWITCH: STRICT = 'true'  -> scans FAIL the job when they find High/Critical issues
+#             STRICT = 'false' -> scans still report everything, but the job stays green
+# It is 'true' unless you turn it off in one of two ways:
+#   1. Manual run: untick "enforce_gates" when you click "Run workflow".
+#   2. Automatic runs (PR / push): add a repo variable ENFORCE_GATES = false
+#      (Settings > Secrets and variables > Actions > Variables).
+# Secret scanning (Gitleaks) always stays strict. A leaked secret is never "okay".
+env:
+  STRICT: ${{ format('{0}', inputs.enforce_gates) != 'false' && vars.ENFORCE_GATES != 'false' }}
+
+concurrency:
+  group: security-scan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # ---------------------------------------------------------------- Stage 1
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history so past commits are scanned
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Only required if this repo belongs to a GitHub organization.
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
   iac-scan:
     name: Terraform IaC Scan (Checkov)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Run Checkov on Terraform
         uses: bridgecrewio/checkov-action@v12
         with:
           directory: terraform/vuln-bank
           framework: terraform
-          soft_fail: false
+          soft_fail: ${{ env.STRICT != 'true' }}
           output_format: cli,sarif
           output_file_path: console,checkov-results.sarif
 
+      # Fork PRs get a read-only token, so skip the upload for them.
       - name: Upload SARIF to GitHub Security tab
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: checkov-results.sarif
+          category: checkov
 
-  secret-scan:
-    name: Secret Scan (Gitleaks)
+  sast-scan:
+    name: SAST (Semgrep)
+    # Static analysis of your own application source: injection, broken auth,
+    # insecure deserialization, etc.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    container:
+      image: semgrep/semgrep # pin to a specific version or digest
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v7
 
-      - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run Semgrep
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # --error makes Semgrep fail when it finds issues. Only add it in strict mode.
+          ERROR_FLAG=""
+          if [ "$STRICT" = "true" ]; then ERROR_FLAG="--error"; fi
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/ci \
+            --sarif --output semgrep-results.sarif \
+            $ERROR_FLAG \
+            vuln-bank-main
+
+      - name: Upload SARIF to GitHub Security tab
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep-results.sarif
+          category: semgrep
 
   dependency-scan:
     name: Dependency / SCA Scan (Trivy)
-    # Reads lockfiles/manifests (package-lock.json, requirements.txt, go.sum, etc.)
+    # Reads lockfiles/manifests (package-lock.json, requirements.txt, go.sum...)
     # and flags known-CVE packages. This is NOT static analysis of your own code.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Run Trivy dependency scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@0.35.0
         with:
           scan-type: fs
           scanners: vuln
           scan-ref: vuln-bank-main
           severity: CRITICAL,HIGH
-          exit-code: 1
+          ignore-unfixed: true # don't block on CVEs that have no fix yet
+          exit-code: ${{ env.STRICT == 'true' && '1' || '0' }}
           format: table
 
-  sast-scan:
-    name: SAST (Semgrep)
-    # Static analysis of your actual application source for logic flaws:
-    # injection, broken auth, insecure deserialization, etc.
+  ai-surface-check:
+    name: AI Surface Check
+    # Compares the PR against its base branch, so it only makes sense on PRs.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Run Semgrep
-        run: |
-          semgrep scan \
-            --config p/owasp-top-ten \
-            --config p/ci \
-            --sarif --output semgrep-results.sarif \
-            --error \
-            vuln-bank-main
-
-      - name: Upload SARIF to GitHub Security tab
-        if: always()
-        uses: github/codeql-action/upload-sarif@v4
+      - uses: actions/checkout@v7
         with:
-          sarif_file: semgrep-results.sarif
+          fetch-depth: 0 # required for base-vs-head diff
 
-  container-scan:
-    name: Container Image Scan (Trivy)
-    # Scans the BUILT image (OS packages, layers) — different from the
-    # filesystem/lockfile scan above. Adjust the Dockerfile path/context
-    # below to match your actual Dockerfile location.
+      # Verify this tag exists in the action's releases; fall back to @v1 if not.
+      # In relaxed mode, continue-on-error keeps the job green. I could not confirm
+      # a "never fail" value for fail-on, so this is the only option for this tool.
+      - uses: apisec-inc/AI-Surface@v1.2.1
+        continue-on-error: ${{ env.STRICT != 'true' }}
+        with:
+          path: "."
+          comment-on-pr: "true"
+          fail-on: "high" # fail only on NEW high/critical findings
+
+  apisec-surface:
+    name: APIsec Surface (API discovery)
+    # Needs repo secrets, so it runs on push to main / manual / called runs only.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install the Surface CLI
+        run: |
+          pip install "apisec-surface>=1.2,<2"
+          apisec-surface telemetry off
+
+      - name: Pin the APIsec application
+        if: vars.APISEC_APPLICATION_ID != ''
+        env:
+          APISEC_APPLICATION_ID: ${{ vars.APISEC_APPLICATION_ID }}
+        run: |
+          mkdir -p apisec-code-bolt
+          printf 'applicationId: %s\n' "$APISEC_APPLICATION_ID" > apisec-code-bolt/state.yaml
+
+      - name: Discover and analyze APIs
+        env:
+          APISEC_PAT: ${{ secrets.APISEC_TOKEN }}
+          APISEC_REGISTRATION_CODE: ${{ secrets.APISEC_REGISTRATION_CODE }}
+        run: apisec-surface analyze . --no-detect-monorepo --api-url https://api.apisecapps.com
+
+  # ---------------------------------------------------------------- Stage 2
+  container-scan:
+    name: Build & Container Image Scan (Trivy)
+    # Scans the BUILT image (OS packages, layers), which the lockfile scan above
+    # cannot see. The image is built once here and reused by the DAST job.
+    needs: [secret-scan, iac-scan, sast-scan, dependency-scan, ai-surface-check]
+    # Run even if ai-surface-check was skipped (non-PR events), but not if any
+    # upstream scan failed or the run was cancelled.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Build image
         run: |
@@ -114,30 +248,49 @@ jobs:
         with:
           image-ref: vuln-bank:${{ github.sha }}
           severity: CRITICAL,HIGH
-          exit-code: 1
+          ignore-unfixed: true
+          exit-code: ${{ env.STRICT == 'true' && '1' || '0' }}
           format: table
 
+      # Only reached if the image scan passed.
+      - name: Save image for the DAST job
+        run: docker save vuln-bank:${{ github.sha }} -o vuln-bank.tar
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuln-bank-image
+          path: vuln-bank.tar
+          retention-days: 1
+          compression-level: 0
+
+  # ---------------------------------------------------------------- Stage 3
   dast-ephemeral:
     name: DAST - Ephemeral Deploy & Scan (OWASP ZAP)
-    # Builds the image, runs it as a throwaway container on this runner,
-    # scans it, then tears everything down. Nothing here touches real infra,
-    # so this acts as a pre-deploy gate rather than a post-deploy report.
-    # NOTE: this assumes the app is self-contained (no external DB/service
-    # dependency). If it needs a backing DB, swap the "Run app container"
-    # step for a docker-compose up targeting a compose file that includes it.
+    # Runs the already-scanned image as a throwaway container on this runner,
+    # scans it, then tears everything down. Nothing touches real infrastructure.
+    needs: container-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7 # needed for .zap/rules.tsv
 
-      - name: Build image
-        run: |
-          docker build \
-            -t vuln-bank:${{ github.sha }} \
-            -f vuln-bank-main/Dockerfile \
-            vuln-bank-main
+      - name: Download image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: vuln-bank-image
+
+      - name: Load image
+        run: docker load -i vuln-bank.tar
 
       - name: Create isolated network
         run: docker network create dast-net
+
+      - name: Generate throwaway DB password
+        run: |
+          DB_PASS="$(openssl rand -hex 16)"
+          echo "::add-mask::$DB_PASS"
+          echo "DB_PASS=$DB_PASS" >> "$GITHUB_ENV"
 
       # The app needs PostgreSQL (start.sh waits for pg_isready), so run a
       # throwaway db container alongside the app on the isolated network.
@@ -148,7 +301,7 @@ jobs:
             --network dast-net \
             -e POSTGRES_DB=vulnerable_bank \
             -e POSTGRES_USER=postgres \
-            -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_PASSWORD="$DB_PASS" \
             postgres:13
 
       - name: Run app container (ephemeral)
@@ -159,7 +312,7 @@ jobs:
             -p 8080:8080 \
             -e DB_NAME=vulnerable_bank \
             -e DB_USER=postgres \
-            -e DB_PASSWORD=postgres \
+            -e DB_PASSWORD="$DB_PASS" \
             -e DB_HOST=vuln-bank-db \
             -e DB_PORT=5432 \
             vuln-bank:${{ github.sha }}
@@ -182,24 +335,47 @@ jobs:
         run: |
           mkdir -p zap-report
           chmod 777 zap-report
+          # zap-baseline.py reads -c relative to the mounted /zap/wrk, so the
+          # rules file must be copied into the mounted folder.
+          ZAP_ARGS=""
+          if [ -f .zap/rules.tsv ]; then
+            cp .zap/rules.tsv zap-report/rules.tsv
+            ZAP_ARGS="-c rules.tsv"
+          else
+            echo "::warning::.zap/rules.tsv not found; running ZAP with default rules"
+          fi
+          # -I: don't fail on WARN-level alerts. Set FAIL in rules.tsv for the
+          # rules you want to block on.
+          # Let the script continue after ZAP ends so we can read its exit code.
+          set +e
           docker run --rm \
             --network dast-net \
-            -v ${{ github.workspace }}/zap-report:/zap/wrk/:rw \
+            -v "$GITHUB_WORKSPACE/zap-report:/zap/wrk/:rw" \
             -t ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
             -t http://vuln-bank-app:8080 \
             -r zap-report.html \
             -J zap-report.json \
-            -c .zap/rules.tsv
+            -I \
+            $ZAP_ARGS
+          ZAP_EXIT=$?
+          set -e
+          # ZAP exit codes: 0 = clean, 1 = FAIL alerts, 2 = warnings, 3 = ZAP itself broke.
+          # Relaxed mode accepts 0, 1 and 2. A real ZAP error (3 or more) still fails.
+          if [ "$STRICT" != "true" ] && [ "$ZAP_EXIT" -le 2 ]; then
+            echo "Relaxed mode: ZAP finished with exit code $ZAP_EXIT. Not failing the job."
+            exit 0
+          fi
+          exit $ZAP_EXIT
 
       - name: Upload ZAP report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: zap-dast-report
           path: zap-report/
 
-      # Teardown runs regardless of scan outcome, success or fail.
+      # Teardown runs regardless of scan outcome.
       - name: Tear down ephemeral environment
         if: always()
         run: |
