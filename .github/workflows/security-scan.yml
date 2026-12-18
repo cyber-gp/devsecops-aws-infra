@@ -2,7 +2,7 @@ name: Security Scan
 
 # Pipeline order
 #   Stage 1 (parallel, static): secrets, IaC, SAST, SCA, AI Surface, APIsec Surface
-#   Stage 2 (needs Stage 1):    build image -> Trivy image scan
+#   Stage 2 (needs Stage 1):    build image -> Trivy image scan -> SBOM -> sign SBOM
 #   Stage 3 (needs Stage 2):    ephemeral deploy -> OWASP ZAP -> teardown
 #
 # HARDENING TODO: pin every third-party action to a full commit SHA instead of a
@@ -233,10 +233,15 @@ jobs:
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets the job request a signing certificate (SBOM signing)
+      attestations: write # lets the job save the signed SBOM record
     steps:
       - uses: actions/checkout@v7
 
       - name: Build image
+        id: build
         run: |
           docker build \
             -t vuln-bank:${{ github.sha }} \
@@ -252,9 +257,40 @@ jobs:
           exit-code: ${{ env.STRICT == 'true' && '1' || '0' }}
           format: table
 
+      # ---- SBOM (list of everything inside the software) ----
+      # Runs even if the vulnerability scan failed. You want the list either way.
+      # It only needs the image to exist, so it is skipped if the build itself failed.
+      - name: Generate SBOM (image)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: vuln-bank:${{ github.sha }}
+          format: cyclonedx
+          output: sbom-image.cdx.json
+
+      - name: Generate SBOM (source dependencies)
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: fs
+          scan-ref: vuln-bank-main
+          format: cyclonedx
+          output: sbom-source.cdx.json
+
       # Only reached if the image scan passed.
       - name: Save image for the DAST job
         run: docker save vuln-bank:${{ github.sha }} -o vuln-bank.tar
+
+      # ---- SBOM signing ----
+      # Signs the image SBOM and ties it to the saved image file (vuln-bank.tar).
+      # Skipped on pull requests (signing is for real builds) and skipped on private
+      # repos unless you are on GitHub Enterprise Cloud (GitHub limits this feature).
+      - name: Sign SBOM (attestation)
+        if: github.event_name != 'pull_request' && github.event.repository.private == false
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: vuln-bank.tar
+          sbom-path: sbom-image.cdx.json
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v7
@@ -263,6 +299,14 @@ jobs:
           path: vuln-bank.tar
           retention-days: 1
           compression-level: 0
+
+      - name: Upload SBOMs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom-*.cdx.json
+          retention-days: 90
 
   # ---------------------------------------------------------------- Stage 3
   dast-ephemeral:
