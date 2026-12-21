@@ -1,3 +1,4 @@
+# Workflow OrchestratorThis workflow is triggered on push to the main branch and runs the security scan and deployment jobs for the Vuln-Bank application.
 name: Vuln-Bank CI/CD Pipeline
 
 on:
