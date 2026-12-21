@@ -227,7 +227,7 @@ jobs:
     name: Build & Container Image Scan (Trivy)
     # Scans the BUILT image (OS packages, layers), which the lockfile scan above
     # cannot see. The image is built once here and reused by the DAST job.
-    needs: [secret-scan, iac-scan, sast-scan, dependency-scan, ai-surface-check]
+    needs: [secret-scan, iac-scan, sast-scan, dependency-scan]
     # Run even if ai-surface-check was skipped (non-PR events), but not if any
     # upstream scan failed or the run was cancelled.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
@@ -314,6 +314,7 @@ jobs:
     # Runs the already-scanned image as a throwaway container on this runner,
     # scans it, then tears everything down. Nothing touches real infrastructure.
     needs: container-scan
+    if: ${{ !cancelled() && needs.container-scan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
