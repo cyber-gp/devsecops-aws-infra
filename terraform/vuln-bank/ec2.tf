@@ -29,7 +29,7 @@ resource "aws_instance" "app" {
     data_mount         = "/data"
     app_install_dir    = var.app_install_dir
     app_subdir         = var.app_subdir
-    deploy_script      = file("${path.module}/../../scripts/vuln-bank/deploy.sh")
+    deploy_script      = file("${path.module}/deploy.sh")
   })
 
   user_data_replace_on_change = true
