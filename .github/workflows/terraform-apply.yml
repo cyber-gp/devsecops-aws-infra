@@ -1,14 +1,9 @@
 name: Terraform Apply
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "terraform/vuln-bank/**"
-      - "scripts/vuln-bank/**"
-      - "vuln-bank-main/**"
-      - ".github/workflows/terraform-apply.yml"
+  workflow_call:
+    secrets: inherit
+  workflow_dispatch:
 
 permissions:
   contents: read

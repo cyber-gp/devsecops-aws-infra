@@ -29,8 +29,14 @@ jobs:
     uses: ./.github/workflows/security-scan.yml
     secrets: inherit
 
+  infra:
+    name: Provision Infra
+    needs: security
+    uses: ./.github/workflows/terraform-apply.yml
+    secrets: inherit
+
   deploy:
     name: Deploy App
-    needs: security
+    needs: infra
     uses: ./.github/workflows/app-deploy.yml
     secrets: inherit
