@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   deploy:
-    # Deploy runs after infra is applied (enforced by the orchestrator's `needs:`).
+    # Deploy runs after infra is applied on AWS (enforced by the orchestrator's `needs:`).
     # On first provisioning the instance may not be registered with SSM yet,
     # so the send-command step retries with backoff.
     runs-on: ubuntu-latest
